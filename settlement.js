@@ -11,11 +11,14 @@ export const SETTLEMENT_LABELS = {
   assigned: "Assigned",
 };
 
-export async function settleExpired(data) {
+export const settleKey = (p) => `${p.underlyingId || p.underlying}:${p.expiry}`;
+
+export async function settleExpired(data, overrides = {}) {
   if (data.status === "closed") return [];
   const expired = data.positions.filter((p) => isExpired(p));
   const events = [];
-  const closes = {};
+  events.skipped = [];
+  const closes = { ...overrides };
   for (const p of expired) {
     if (!p.underlyingId) {
       try {
@@ -24,10 +27,19 @@ export async function settleExpired(data) {
         continue;
       }
     }
-    const key = `${p.underlyingId}:${p.expiry}`;
-    if (!(key in closes)) closes[key] = await market.dailyClose(p.underlyingId, p.expiry);
+    const key = settleKey(p);
+    if (!(key in closes)) {
+      try {
+        closes[key] = await market.dailyClose(p.underlyingId, p.expiry);
+      } catch {
+        closes[key] = null;
+      }
+    }
     const stockClose = closes[key];
-    if (stockClose == null) continue;
+    if (stockClose == null) {
+      if (!events.skipped.includes(p.underlying)) events.skipped.push(p.underlying);
+      continue;
+    }
     const raw = p.type === "C" ? stockClose - p.strike : p.strike - stockClose;
     const intrinsic = raw >= MIN_ITM ? Math.round(raw * 100) / 100 : 0;
     const settlement = intrinsic === 0 ? "expired" : p.qty > 0 ? "exercised" : "assigned";

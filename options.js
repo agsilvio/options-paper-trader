@@ -1,7 +1,7 @@
 import * as market from "./marketdata.js";
 import * as store from "./portfolio.js";
 import { getConfig, clearConfig, makeSyncCode, LocalDir } from "./mantle.js";
-import { settleExpired, isExpired, SETTLEMENT_LABELS } from "./settlement.js";
+import { settleExpired, settleKey, isExpired, SETTLEMENT_LABELS } from "./settlement.js";
 import { quoteFills, accountSlippage, describeFill, fillPrice } from "./fills.js";
 import { connectStore, h, icon, usd, signedUsd, px, pnlClass, fmtDate, computeTally, navbar, statCard, emptyState, toast, dialog, summaryList } from "./ui.js";
 
@@ -161,10 +161,30 @@ function importFromFolder() {
   input.click();
 }
 
+async function settleManually(p) {
+  const values = await dialog({
+    title: `Settle ${p.underlying} ${p.expiry}`,
+    message: `The automatic closing price for ${p.underlying} is not available. Enter the stock's closing price on ${p.expiry} to settle this and any other ${p.underlying} position that expired that day.`,
+    fields: [{ name: "close", label: `${p.underlying} close on ${p.expiry}`, type: "number", step: "0.01", min: "0" }],
+    confirmText: "Settle",
+  });
+  if (!values) return;
+  const price = Number(values.close);
+  if (!Number.isFinite(price) || price <= 0) throw new Error("Enter a valid closing price");
+  const settled = await settleExpired(state.data, { [settleKey(p)]: price });
+  await persist();
+  for (const e of settled) await record(e);
+  toast(`Settled ${settled.length} position${settled.length === 1 ? "" : "s"}`);
+}
+
 async function refreshMarks() {
   const data = state.data;
   if (!data) return;
   const settled = await settleExpired(data);
+  if (settled.skipped.length && !state.warnedUnsettled) {
+    state.warnedUnsettled = true;
+    toast(`No closing price available yet for ${settled.skipped.join(", ")}. Those expired positions stay unsettled and are retried on refresh.`, "warning");
+  }
   if (settled.length) {
     await persist();
     for (const e of settled) await record(e);
@@ -371,7 +391,12 @@ function renderPositions() {
         "td",
         { class: "text-end" },
         isExpired(p)
-          ? h("span", { class: "badge bg-warning-subtle text-warning-emphasis", title: "Settles automatically once the expiry-day closing price is available" }, "Awaiting settlement")
+          ? h(
+              "div",
+              { class: "d-flex flex-column align-items-end gap-1" },
+              h("span", { class: "badge bg-warning-subtle text-warning-emphasis", title: "Settles automatically once the expiry-day closing price is available" }, "Awaiting settlement"),
+              h("button", { class: "btn btn-sm btn-outline-secondary", disabled: state.busy, title: "Enter the closing price yourself", onclick: () => run(() => settleManually(p)) }, "Settle\u2026")
+            )
           : h("button", { class: "btn btn-sm btn-outline-secondary", disabled: state.busy, onclick: () => run(() => closePosition(p)) }, "Close")
       )
     );
