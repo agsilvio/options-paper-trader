@@ -22,6 +22,7 @@ const EVENT_STYLES = {
   rename: ["Renamed", "bg-secondary-subtle text-secondary-emphasis"],
   delete_account: ["Deleted", "bg-danger-subtle text-danger-emphasis"],
   history_cleared: ["Cleared", "bg-dark-subtle text-body-secondary"],
+  undo: ["Undo", "bg-danger-subtle text-danger-emphasis"],
 };
 
 function eventBadge(e) {
@@ -62,6 +63,8 @@ function describe(e) {
       return `Renamed from ${e.from} to ${e.to}`;
     case "delete_account":
       return `Deleted (${e.status === "closed" ? (e.outcome === "success" ? "successful" : "failed") : "active"}) · starting ${usd(e.startingFunds)} · cash ${usd(e.cash)} · ${e.openPositions} open, ${e.trades} closed trades`;
+    case "undo":
+      return `Removed ${e.of === "closed" ? "closed trade" : "open position"} ${e.label}${e.cashChange == null ? "" : ` · cash ${e.cashChange >= 0 ? "+" : ""}${usd(e.cashChange)}`}${e.cash == null ? "" : ` → ${usd(e.cash)}`}`;
     case "history_cleared":
       return `History cleared (${e.removedEvents} events removed)`;
     default:

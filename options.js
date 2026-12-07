@@ -177,6 +177,32 @@ async function settleManually(p) {
   toast(`Settled ${settled.length} position${settled.length === 1 ? "" : "s"}`);
 }
 
+async function undoEntry(entry, isTrade) {
+  const data = state.data;
+  const effect = isTrade ? -entry.pnl : entry.qty * entry.openPrice * MULT;
+  const what = isTrade ? "closed trade" : "open position";
+  const note =
+    typeof data.cash !== "number"
+      ? "This removes it from the account."
+      : isTrade
+        ? `This removes it and reverses its ${signedUsd(entry.pnl)} profit/loss, so cash changes by ${signedUsd(effect)}.`
+        : `This removes it and ${entry.qty > 0 ? `refunds the ${usd(entry.qty * entry.openPrice * MULT)} paid` : `takes back the ${usd(-entry.qty * entry.openPrice * MULT)} credit received`}.`;
+  const ok = await dialog({
+    title: `Undo ${what}`,
+    message: `${entry.label}. ${note} The earlier history entries stay, and an "Undo" entry is added. This cannot be undone.`,
+    confirmText: "Undo it",
+    variant: "danger",
+  });
+  if (!ok) return;
+  if (typeof data.cash === "number" && data.cash + effect < 0) throw new Error(`Cannot undo: cash would drop to ${usd(data.cash + effect)}.`);
+  if (isTrade) data.closed = data.closed.filter((c) => c !== entry && c.id !== entry.id);
+  else data.positions = data.positions.filter((x) => x.id !== entry.id);
+  if (typeof data.cash === "number") data.cash += effect;
+  await persist();
+  await record({ type: "undo", of: isTrade ? "closed" : "open", label: entry.label, symbolId: entry.symbolId, qty: entry.qty, cashChange: typeof data.cash === "number" ? effect : null, cash: data.cash ?? null });
+  toast(`Removed ${entry.label}`);
+}
+
 async function refreshMarks() {
   const data = state.data;
   if (!data) return;
@@ -390,14 +416,19 @@ function renderPositions() {
       h(
         "td",
         { class: "text-end" },
-        isExpired(p)
+        h(
+          "div",
+          { class: "d-flex flex-column align-items-end gap-1" },
+          isExpired(p)
           ? h(
               "div",
               { class: "d-flex flex-column align-items-end gap-1" },
               h("span", { class: "badge bg-warning-subtle text-warning-emphasis", title: "Settles automatically once the expiry-day closing price is available" }, "Awaiting settlement"),
               h("button", { class: "btn btn-sm btn-outline-secondary", disabled: state.busy, title: "Enter the closing price yourself", onclick: () => run(() => settleManually(p)) }, "Settle\u2026")
             )
-          : h("button", { class: "btn btn-sm btn-outline-secondary", disabled: state.busy, onclick: () => run(() => closePosition(p)) }, "Close")
+          : h("button", { class: "btn btn-sm btn-outline-secondary", disabled: state.busy, onclick: () => run(() => closePosition(p)) }, "Close"),
+          h("button", { class: "btn btn-sm btn-link text-danger p-0", disabled: state.busy, title: "Remove this position and reverse its cash", onclick: () => run(() => undoEntry(p, false)) }, icon("arrow-counterclockwise", "me-1"), "Undo")
+        )
       )
     );
   });
@@ -432,7 +463,7 @@ function renderClosed() {
       h(
         "table",
         { class: "table table-hover align-middle" },
-        h("thead", {}, h("tr", {}, h("th", {}, "Contract"), h("th", { class: "num" }, "Qty"), h("th", { class: "num" }, "Option open"), h("th", { class: "num" }, "Option close"), h("th", { class: "num" }, "Stock at open"), h("th", { class: "num" }, "Stock at close"), h("th", { class: "num" }, "P&L"), h("th", { class: "num" }, "Closed"))),
+        h("thead", {}, h("tr", {}, h("th", {}, "Contract"), h("th", { class: "num" }, "Qty"), h("th", { class: "num" }, "Option open"), h("th", { class: "num" }, "Option close"), h("th", { class: "num" }, "Stock at open"), h("th", { class: "num" }, "Stock at close"), h("th", { class: "num" }, "P&L"), h("th", { class: "num" }, "Closed"), h("th", {}))),
         h(
           "tbody",
           {},
@@ -452,6 +483,11 @@ function renderClosed() {
                 { class: "num text-body-secondary" },
                 new Date(c.closeTime).toLocaleString(),
                 c.settlement ? h("div", {}, h("span", { class: "badge bg-secondary-subtle text-secondary-emphasis" }, SETTLEMENT_LABELS[c.settlement])) : null
+              ),
+              h(
+                "td",
+                { class: "text-end" },
+                state.data.status === "closed" ? null : h("button", { class: "btn btn-sm btn-link text-danger p-0", disabled: state.busy, title: "Remove this trade and reverse its profit/loss", onclick: () => run(() => undoEntry(c, true)) }, icon("arrow-counterclockwise", "me-1"), "Undo")
               )
             )
           )

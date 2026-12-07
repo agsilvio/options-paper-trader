@@ -36,6 +36,7 @@ async function getJson(path) {
 function loadChain(ticker) {
   return cached(`chain:${ticker}`, CHAIN_TTL, async () => {
     let data = null;
+    let lastError = null;
     for (const name of [ticker, `_${ticker}`]) {
       try {
         const body = await getJson(`options/${name}.json`);
@@ -43,11 +44,16 @@ function loadChain(ticker) {
           data = body.data;
           break;
         }
-      } catch {
-        continue;
+      } catch (err) {
+        lastError = err;
       }
     }
-    if (!data) throw new Error(`No option data found for ${ticker}. Only US-listed options are supported.`);
+    if (!data) {
+      throw new Error(
+        `Cboe's free feed has no option chain for ${ticker}. It does not cover every optionable US stock, and Canadian options are not supported.` +
+          (lastError ? ` (${lastError.message})` : "")
+      );
+    }
     const quotes = new Map();
     const expiries = new Map();
     for (const o of data.options) {
